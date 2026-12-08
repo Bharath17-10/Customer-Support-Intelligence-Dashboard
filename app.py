@@ -1,5 +1,7 @@
 import html
 import hmac
+import json
+import logging
 import os
 from pathlib import Path
 import pickle
@@ -18,6 +20,7 @@ from src.database import (
     STATUSES,
     add_ticket_reply,
     create_ticket,
+    delete_ticket,
     get_all_tickets,
     get_dashboard_statistics,
     get_department_statistics,
@@ -35,6 +38,7 @@ from src.ticket_manager import (
     PRIORITIES,
     category_for_department,
     classify_complaint,
+    classify_complaint_with_confidence,
     display_priority,
     import_dataset_tickets,
     import_batch_predictions,
@@ -43,6 +47,8 @@ from src.ticket_manager import (
 )
 
 ROOT = Path(__file__).resolve().parent
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+LOGGER = logging.getLogger("supportflow")
 MODEL_DIR = ROOT / "models"
 DATABASE_PATH = DEFAULT_DATABASE_PATH
 SAMPLE_COMPLAINTS = [
@@ -59,7 +65,7 @@ SAMPLE_COMPLAINTS = [
 ]
 
 st.set_page_config(
-    page_title="Customer Support Intelligence Dashboard",
+    page_title="SupportFlow AI | Customer Support Operations",
     page_icon="🎫",
     layout="wide",
 )
@@ -80,6 +86,16 @@ st.markdown(
     [data-testid="stHeader"] { background: transparent; }
     [data-testid="stSidebar"] { background: var(--navy); }
     [data-testid="stSidebar"] * { color: #eef4ff; }
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h2 {
+        color: #ffffff; font-size: 1.35rem; letter-spacing: -0.03em;
+        margin-bottom: 0.15rem;
+    }
+    [data-testid="stSidebar"] [data-testid="stRadio"] label {
+        border-radius: 9px; padding: 7px 10px; margin: 2px 0;
+    }
+    [data-testid="stSidebar"] [data-testid="stRadio"] label:hover {
+        background: #ffffff14;
+    }
     [data-testid="stSidebar"] [data-baseweb="select"] * { color: #17263c; }
     .block-container { padding-top: 2rem; padding-bottom: 3rem; max-width: 1500px; }
     h1, h2, h3 { color: var(--navy); letter-spacing: -0.025em; }
@@ -147,6 +163,27 @@ st.markdown(
         font-weight: 600; margin-bottom: 10px;
     }
     .page-subtitle { color: var(--muted); margin-top: -10px; margin-bottom: 24px; }
+    .brand-mark { display: flex; align-items: center; gap: 9px; color: #fff; font-size: 1.3rem; font-weight: 750; letter-spacing: -0.03em; }
+    .brand-icon { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 9px; background: #4779c7; color: #fff; }
+    .dashboard-banner { background: linear-gradient(115deg, #10233f 0%, #1d467c 100%); color: #fff; border-radius: 16px; padding: 24px 28px; margin: 4px 0 24px; box-shadow: 0 8px 24px #10233f1c; }
+    .dashboard-banner h2 { color: #fff; margin: 0 0 5px; font-size: 1.5rem; }
+    .dashboard-banner p { color: #dce8fb; margin: 0; }
+    .live-pill { display: inline-flex; align-items: center; gap: 6px; background: #ffffff1c; color: #dce8fb; border: 1px solid #ffffff2e; border-radius: 999px; padding: 5px 10px; font-size: .75rem; font-weight: 650; margin-bottom: 12px; }
+    .live-dot { width: 7px; height: 7px; border-radius: 50%; background: #5ee39a; box-shadow: 0 0 0 4px #5ee39a2b; }
+    .insight-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; min-height: 92px; box-shadow: 0 3px 14px #10233f0a; }
+    .insight-kicker { color: var(--muted); font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+    .insight-title { color: var(--navy); font-size: 1.05rem; font-weight: 750; margin-top: 8px; }
+    .insight-note { color: var(--muted); font-size: .8rem; margin-top: 3px; }
+    .section-label { color: var(--muted); font-size: .75rem; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; margin: 22px 0 10px; }
+    .health-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; box-shadow: 0 3px 14px #10233f0a; }
+    .health-card h4 { margin: 0 0 12px; color: var(--navy); }
+    .health-row { display: flex; justify-content: space-between; color: var(--muted); font-size: .88rem; margin: 10px 0 5px; }
+    .health-value { color: var(--navy); font-weight: 750; }
+    .health-track { height: 7px; background: #e9eef6; border-radius: 99px; overflow: hidden; }
+    .health-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #4779c7, #6c9be5); }
+    .attention-card { background: #fff8e8; border: 1px solid #f2d79b; border-radius: 14px; padding: 18px 20px; }
+    .attention-card h4 { color: #845c00; margin: 0 0 6px; }
+    .attention-card p { color: #795d22; margin: 0; font-size: .9rem; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -347,9 +384,20 @@ def _render_recent_tickets(customer_tickets):
 
 
 def _render_overview(statistics, dashboard_data):
-    st.title("Customer Support Intelligence Dashboard")
+    st.title("SupportFlow AI")
     st.markdown(
-        '<div class="page-subtitle">AI-powered complaint classification, prioritization and ticket management.</div>',
+        '<div class="page-subtitle">Intelligent customer support operations — route faster, prioritize clearly, and resolve with confidence.</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        """
+        <div class="dashboard-banner">
+            <div class="live-pill"><span class="live-dot"></span>Live operations workspace</div>
+            <h2>Good day, support team</h2>
+            <p>Monitor incoming demand, prioritize urgent conversations, and keep every customer moving toward resolution.</p>
+        </div>
+        <div class="section-label">Operations snapshot</div>
+        """,
         unsafe_allow_html=True,
     )
     metric_sets = [
@@ -371,6 +419,49 @@ def _render_overview(statistics, dashboard_data):
             with column:
                 st.metric(f"{icon}  {label}", f"{value:,}")
 
+    total = max(int(statistics["total"]), 1)
+    resolved_rate = min(int(round(statistics["resolved"] / total * 100)), 100)
+    active_rate = min(int(round((statistics["pending"] + statistics["in_progress"]) / total * 100)), 100)
+    health_left, health_right = st.columns([1.35, 1])
+    with health_left:
+        st.markdown(
+            f"""
+            <div class="health-card">
+                <h4>Ticket health</h4>
+                <div class="health-row"><span>Resolved</span><span class="health-value">{resolved_rate}%</span></div>
+                <div class="health-track"><div class="health-fill" style="width:{resolved_rate}%"></div></div>
+                <div class="health-row"><span>Active workload</span><span class="health-value">{active_rate}%</span></div>
+                <div class="health-track"><div class="health-fill" style="width:{active_rate}%"></div></div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with health_right:
+        critical = int(statistics["critical"])
+        st.markdown(
+            f"""
+            <div class="attention-card">
+                <h4>Needs attention</h4>
+                <p><strong>{critical:,}</strong> critical ticket(s) currently require priority handling.</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    st.markdown('<div class="section-label">Team focus</div>', unsafe_allow_html=True)
+    focus_columns = st.columns(3)
+    focus_cards = [
+        ("First response", "Start with pending tickets", "Keep the queue moving"),
+        ("Priority queue", f"{statistics['critical'] + statistics['high']:,} urgent tickets", "Critical + high urgency"),
+        ("Resolution flow", f"{statistics['resolved']:,} resolved", "Completed customer work"),
+    ]
+    for column, (kicker, title, note) in zip(focus_columns, focus_cards):
+        with column:
+            st.markdown(
+                f'<div class="insight-card"><div class="insight-kicker">{html.escape(kicker)}</div><div class="insight-title">{html.escape(str(title))}</div><div class="insight-note">{html.escape(note)}</div></div>',
+                unsafe_allow_html=True,
+            )
+
     st.write("")
     _render_category_cards(dashboard_data["department_counts"])
     customer_tickets = dashboard_data["customer_tickets"]
@@ -383,6 +474,7 @@ def _render_ticket_details(
     key_suffix,
     show_status_controls=False,
     show_response_notes=False,
+    allow_withdrawal=True,
 ):
     try:
         ticket = get_ticket_by_id(ticket_id, DATABASE_PATH)
@@ -441,6 +533,32 @@ def _render_ticket_details(
             else:
                 st.success("Ticket status updated.")
                 st.rerun()
+
+    if allow_withdrawal and ticket["record_type"] == CUSTOMER_RECORD and ticket["status"] == "Pending":
+        with st.expander("Withdraw ticket"):
+            st.warning(
+                "Withdrawn tickets are removed from the active workspace. This cannot be undone."
+            )
+            confirm_withdrawal = st.checkbox(
+                "I confirm that this ticket is no longer needed.",
+                key=f"confirm_withdrawal_{key_suffix}_{ticket_id}",
+            )
+            if st.button("Withdraw this ticket", key=f"withdraw_{key_suffix}_{ticket_id}"):
+                if not confirm_withdrawal:
+                    st.error("Confirm the withdrawal before continuing.")
+                else:
+                    try:
+                        delete_ticket(ticket_id, DATABASE_PATH)
+                    except (ValueError, sqlite3.Error) as error:
+                        st.error(f"Could not withdraw this ticket: {error}")
+                    else:
+                        LOGGER.info("Withdrawn ticket %s", ticket_id)
+                        if st.session_state.get("selected_ticket_id") == ticket_id:
+                            st.session_state.pop("selected_ticket_id", None)
+                        if st.session_state.get("last_created_ticket_id") == ticket_id:
+                            st.session_state.pop("last_created_ticket_id", None)
+                        st.success("Your ticket was withdrawn successfully.")
+                        st.rerun()
 
     if show_response_notes:
         st.subheader("Response notes")
@@ -652,7 +770,7 @@ def _render_new_ticket(models):
             st.error(str(error))
         else:
             try:
-                department, urgency = classify_complaint(
+                prediction = classify_complaint_with_confidence(
                     complaint, department_model, urgency_model
                 )
             except (ValueError, TypeError, RuntimeError) as error:
@@ -663,8 +781,8 @@ def _render_new_ticket(models):
                         customer_name=customer_name,
                         email=email,
                         ticket_text=complaint,
-                        department=department,
-                        urgency=urgency,
+                        department=prediction["department"],
+                        urgency=prediction["urgency"],
                         customer_category=(
                             "" if customer_category == "Not selected" else customer_category
                         ),
@@ -677,9 +795,21 @@ def _render_new_ticket(models):
                 except (ValueError, sqlite3.Error) as error:
                     st.error(f"Could not save this ticket: {error}")
                 else:
+                    LOGGER.info("Created ticket %s", ticket_id)
                     st.session_state["last_created_ticket_id"] = ticket_id
                     st.session_state["ticket_submission_key"] = uuid.uuid4().hex
                     st.success(f"Ticket submitted successfully. Ticket ID: {ticket_id}")
+                    confidence_columns = st.columns(2)
+                    for column, label, value in (
+                        (confidence_columns[0], "Department confidence", prediction["department_confidence"]),
+                        (confidence_columns[1], "Urgency confidence", prediction["urgency_confidence"]),
+                    ):
+                        with column:
+                            st.metric(label, "Unavailable" if value is None else f"{value:.0%}")
+                    if prediction["needs_review"]:
+                        st.warning("Human review recommended: one or more predictions have low confidence.")
+                    else:
+                        st.success("The model is confident enough for standard triage.")
 
     created_id = st.session_state.get("last_created_ticket_id")
     if created_id:
@@ -928,6 +1058,93 @@ def _render_admin_import():
     )
 
 
+def _render_admin_all_tickets(tickets):
+    """Authenticated admin workspace with access to every stored ticket."""
+    st.title("Admin · All tickets")
+    st.caption(
+        "Privileged workspace for viewing and managing customer tickets and demo records."
+    )
+    admin_password = os.environ.get("SUPPORT_ADMIN_PASSWORD")
+    if not admin_password:
+        st.warning(
+            "Admin access is disabled until SUPPORT_ADMIN_PASSWORD is set in the environment."
+        )
+        return
+
+    if not st.session_state.get("dataset_admin_authenticated", False):
+        with st.form("admin_all_tickets_login"):
+            entered_password = st.text_input("Admin password", type="password")
+            login_clicked = st.form_submit_button(
+                "Unlock admin workspace", type="primary"
+            )
+        if login_clicked:
+            if hmac.compare_digest(entered_password, admin_password):
+                st.session_state["dataset_admin_authenticated"] = True
+                st.rerun()
+            st.error("Invalid admin password.")
+        return
+
+    st.success("Admin access enabled for this session.")
+    _render_ticket_management(tickets)
+
+
+def _render_ml_insights():
+    """Show the evidence behind the classifier for academic and operational review."""
+    st.title("ML Insights")
+    st.caption("Model evaluation, dataset quality, and responsible-use guidance.")
+    evaluation_path = ROOT / "reports" / "tfidf_evaluation.json"
+    dataset_path = ROOT / "reports" / "dataset_analysis.json"
+    try:
+        evaluation = json.loads(evaluation_path.read_text(encoding="utf-8"))
+        dataset = json.loads(dataset_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        st.error(f"Model reports are unavailable: {error}")
+        return
+
+    st.markdown("### Model performance")
+    metric_columns = st.columns(4)
+    cards = (
+        ("Department accuracy", evaluation["department"]["test"]["accuracy"]),
+        ("Department macro-F1", evaluation["department"]["test"]["macro_f1"]),
+        ("Urgency accuracy", evaluation["urgency"]["test"]["accuracy"]),
+        ("Urgency macro-F1", evaluation["urgency"]["test"]["macro_f1"]),
+    )
+    for column, (label, value) in zip(metric_columns, cards):
+        with column:
+            st.metric(label, f"{value:.1%}")
+
+    st.markdown("### Dataset quality")
+    quality_columns = st.columns(4)
+    quality = (
+        ("Input rows", dataset["input_records"]),
+        ("Usable unique rows", dataset["usable_records"]),
+        ("Duplicates removed", dataset["duplicate_records"]),
+        ("Training seed", dataset["random_seed"]),
+    )
+    for column, (label, value) in zip(quality_columns, quality):
+        with column:
+            st.metric(label, f"{value:,}")
+
+    chart_left, chart_right = st.columns(2)
+    with chart_left:
+        department_frame = pd.DataFrame(
+            {"Label": list(dataset["department_distribution"]), "Records": list(dataset["department_distribution"].values())}
+        )
+        st.markdown("#### Department balance")
+        st.plotly_chart(px.bar(department_frame, x="Label", y="Records", color="Label"), width="stretch")
+    with chart_right:
+        urgency_frame = pd.DataFrame(
+            {"Label": list(dataset["urgency_distribution"]), "Records": list(dataset["urgency_distribution"].values())}
+        )
+        st.markdown("#### Urgency balance")
+        st.plotly_chart(px.bar(urgency_frame, x="Label", y="Records", color="Label"), width="stretch")
+
+    st.warning(
+        "Responsible use: the current dataset is small, so predictions are decision support only. "
+        "Low-confidence tickets should be reviewed by a support employee before routing or escalation."
+    )
+
+
 try:
     initialize_database(DATABASE_PATH)
     tickets = get_all_tickets(DATABASE_PATH)
@@ -969,7 +1186,8 @@ with st.sidebar:
             "Ticket management",
             "New ticket",
             "Batch processing",
-            "Admin · Dataset import",
+            "ML Insights",
+            "Admin · All tickets",
         ],
         label_visibility="collapsed",
     )
@@ -989,5 +1207,7 @@ elif page == "New ticket":
     _render_new_ticket(model_pair)
 elif page == "Batch processing":
     _render_batch_processing(model_pair)
-else:
-    _render_admin_import()
+elif page == "ML Insights":
+    _render_ml_insights()
+elif page == "Admin · All tickets":
+    _render_admin_all_tickets(tickets)

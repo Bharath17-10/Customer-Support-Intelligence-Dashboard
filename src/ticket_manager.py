@@ -89,12 +89,43 @@ def display_priority(label):
 
 
 def classify_complaint(complaint, department_model, urgency_model):
+    result = classify_complaint_with_confidence(
+        complaint, department_model, urgency_model
+    )
+    return result["department"], result["urgency"]
+
+
+def _prediction_confidence(model, cleaned_text, predicted_label):
+    if not hasattr(model, "predict_proba") or not hasattr(model, "classes_"):
+        return None
+    probabilities = model.predict_proba([cleaned_text])[0]
+    classes = list(model.classes_)
+    try:
+        return float(probabilities[classes.index(predicted_label)])
+    except (ValueError, IndexError, TypeError):
+        return None
+
+
+def classify_complaint_with_confidence(complaint, department_model, urgency_model):
+    """Classify a complaint and expose confidence for human-in-the-loop review."""
     cleaned = clean_text(complaint)
     if not has_readable_text(complaint):
         raise ValueError("Enter a customer complaint containing readable text.")
     department = department_model.predict([cleaned])[0]
     urgency = urgency_model.predict([cleaned])[0]
-    return str(department), str(urgency)
+    department = str(department)
+    urgency = str(urgency)
+    department_confidence = _prediction_confidence(department_model, cleaned, department)
+    urgency_confidence = _prediction_confidence(urgency_model, cleaned, urgency)
+    available = [value for value in (department_confidence, urgency_confidence) if value is not None]
+    minimum = min(available) if available else None
+    return {
+        "department": department,
+        "urgency": urgency,
+        "department_confidence": department_confidence,
+        "urgency_confidence": urgency_confidence,
+        "needs_review": minimum is not None and minimum < 0.65,
+    }
 
 
 def validate_customer_submission(customer_name, email, complaint):

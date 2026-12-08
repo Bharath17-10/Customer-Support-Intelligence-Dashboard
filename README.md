@@ -1,6 +1,8 @@
-# Customer Support Intelligence Dashboard
+# SupportFlow AI
 
-Streamlit customer-support ticket management backed by the project's trained TF-IDF and Logistic Regression classifiers.
+Professional AI-assisted customer-support ticket routing and prioritization built with Streamlit, scikit-learn, and SQLite.
+
+SupportFlow AI helps support teams classify incoming complaints, identify urgency, route tickets to the right department, and manage resolution status from one operational dashboard. Predictions include confidence signals so low-confidence tickets can be reviewed by a human.
 
 ## What it does
 
@@ -9,6 +11,7 @@ Streamlit customer-support ticket management backed by the project's trained TF-
 - Removes exact duplicate training examples before creating reproducible train/validation/test splits.
 - Trains separate department and urgency models and saves them to the existing `models/` paths.
 - Classifies customer submissions with those models, then saves them in SQLite as Pending.
+- Shows department and urgency confidence scores and flags low-confidence predictions for human review.
 - Persists status updates and displays database-backed ticket metrics and analytics.
 - Saves internal response notes on tickets, including demo records; notes are not emailed to customers.
 - Keeps historical dataset examples out of the live ticket queue unless an admin explicitly imports them as `Demo / Dataset Imported`.
