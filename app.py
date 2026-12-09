@@ -1088,10 +1088,10 @@ def _render_admin_all_tickets(tickets):
     _render_ticket_management(tickets)
 
 
-def _render_ml_insights():
-    """Show the evidence behind the classifier for academic and operational review."""
-    st.title("ML Insights")
-    st.caption("Model evaluation, dataset quality, and responsible-use guidance.")
+def _render_nlp_insights():
+    """Show the evidence behind the NLP classifier for academic and operational review."""
+    st.title("NLP Insights")
+    st.caption("NLP classifier evaluation, dataset quality, and responsible-use guidance.")
     evaluation_path = ROOT / "reports" / "tfidf_evaluation.json"
     dataset_path = ROOT / "reports" / "dataset_analysis.json"
     try:
@@ -1186,7 +1186,7 @@ with st.sidebar:
             "Ticket management",
             "New ticket",
             "Batch processing",
-            "ML Insights",
+        "NLP Insights",
             "Admin · All tickets",
         ],
         label_visibility="collapsed",
@@ -1207,7 +1207,7 @@ elif page == "New ticket":
     _render_new_ticket(model_pair)
 elif page == "Batch processing":
     _render_batch_processing(model_pair)
-elif page == "ML Insights":
-    _render_ml_insights()
+elif page == "NLP Insights":
+    _render_nlp_insights()
 elif page == "Admin · All tickets":
     _render_admin_all_tickets(tickets)
